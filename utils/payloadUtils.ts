@@ -1,7 +1,13 @@
 import { Product, AppSettings } from '../types';
 
 // Builds the OneStock item representation used by /items (shared by the JSON viewer, download and API push).
-export const buildOnestockItem = (p: Product, settings: AppSettings) => {
+// Sales channels of the article prices: the ones chosen in the Product Manager, else the import sales channel.
+export const itemSalesChannels = (settings: AppSettings): string[] => {
+  const list = (settings.itemSalesChannels || []).filter(Boolean);
+  return list.length ? list : [settings.salesChannel].filter(Boolean);
+};
+
+export const buildOnestockItem = (p: Product, settings: AppSettings, channels: string[] = itemSalesChannels(settings)) => {
   let features: any = null;
   if (p.features) {
     features = JSON.parse(JSON.stringify(p.features));
@@ -32,13 +38,12 @@ export const buildOnestockItem = (p: Product, settings: AppSettings) => {
     is_default: true,
     product_id: p.parentSku,
     features: features || { en: defaultFeatures(), fr: defaultFeatures() },
-    sales_channels_features: {
-      [settings.salesChannel]: {
-        compare_at_price: parseFloat(p.comparePrice || "0"),
-        currency: p.currency,
-        price: parseFloat(p.price)
-      }
-    },
+    // Same price on every chosen sales channel.
+    sales_channels_features: Object.fromEntries(channels.map(c => [c, {
+      compare_at_price: parseFloat(p.comparePrice || "0"),
+      currency: p.currency,
+      price: parseFloat(p.price)
+    }])),
     length: p.length,
     width: p.width,
     height: p.height,
@@ -46,8 +51,8 @@ export const buildOnestockItem = (p: Product, settings: AppSettings) => {
   };
 };
 
-export const buildItemsPayload = (products: Product[], settings: AppSettings) => ({
-  items: products.map(p => buildOnestockItem(p, settings))
+export const buildItemsPayload = (products: Product[], settings: AppSettings, channels: string[] = itemSalesChannels(settings)) => ({
+  items: products.map(p => buildOnestockItem(p, settings, channels))
 });
 
 export type IdStrategy = 'random' | 'sequential' | 'timestamp';

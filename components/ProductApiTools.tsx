@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Product, AppSettings, SavedPayload } from '../types';
-import { buildItemsPayload, regenerateProductIds, RegenerateIdsOptions, extractOnestockItems } from '../utils/payloadUtils';
+import { buildItemsPayload, regenerateProductIds, RegenerateIdsOptions, extractOnestockItems, itemSalesChannels } from '../utils/payloadUtils';
+import { fetchSalesChannels } from '../services/salesChannelService';
+import { settingsStore } from '../services/appStores';
 import { onestockRequest, useApiTarget, missingTargetFields, isProductionTarget, describeCallError, ProxyResponseEnvelope, SITE_ID_VAR, TOKEN_VAR } from '../services/onestockClient';
 import { savePayload, downloadJson, savedPayloadsStore, listProjects, getLastProject, setLastProject, updateSavedPayload, SOURCE_LABELS } from '../services/payloadStore';
 
@@ -132,13 +134,40 @@ export const ItemsPushDrawer: React.FC<ItemsPushDrawerProps> = ({ products, sett
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Sales channels receiving the prices: list of GET /sales_channels (shared with the Order Generator), choice kept
+  // in the settings.
+  const channels = settings.salesChannelsCache || [];
+  const chosen = itemSalesChannels(settings);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [channelsError, setChannelsError] = useState<string | null>(null);
+  const loadChannels = async () => {
+    setLoadingChannels(true);
+    setChannelsError(null);
+    try {
+      const list = await fetchSalesChannels();
+      settingsStore.set(prev => ({ ...prev, salesChannelsCache: list }));
+    } catch (err: any) {
+      setChannelsError(err?.message || String(err));
+    } finally {
+      setLoadingChannels(false);
+    }
+  };
+  useEffect(() => { if (channels.length === 0 && !targetMissing) loadChannels(); }, []);
+  const toggleChannel = (id: string) => {
+    const next = chosen.includes(id) ? chosen.filter(c => c !== id) : [...chosen, id];
+    settingsStore.set(prev => ({ ...prev, itemSalesChannels: next }));
+  };
+  const channelOptions = [...new Map([...channels.map(c => [c.id, c] as const), ...chosen.filter(id => !channels.some(c => c.id === id)).map(id => [id, { id }] as const)]).values()];
+  const currencies = [...new Set(products.map(p => p.currency).filter(Boolean))];
+  const currencyMismatch = channels.filter(c => chosen.includes(c.id) && c.currency && currencies.length && !currencies.includes(c.currency));
+
   const payload = useMemo(() => ({
     site_id: SITE_ID_VAR,
     token: TOKEN_VAR,
     aggregate,
     only_if_exists: onlyIfExists,
-    ...buildItemsPayload(products, settings),
-  }), [products, settings, aggregate, onlyIfExists]);
+    ...buildItemsPayload(products, settings, chosen),
+  }), [products, settings, aggregate, onlyIfExists, chosen.join('|')]);
 
   const handleSavePayload = (withResult: boolean) => {
     if (!name.trim()) {
@@ -199,6 +228,33 @@ export const ItemsPushDrawer: React.FC<ItemsPushDrawerProps> = ({ products, sett
           </div>
           <label className="flex items-center gap-2 text-sm text-gray-600 md:mt-6"><input type="checkbox" checked={aggregate} onChange={e => setAggregate(e.target.checked)} /> aggregate</label>
           <label className="flex items-center gap-2 text-sm text-gray-600 md:mt-6"><input type="checkbox" checked={onlyIfExists} onChange={e => setOnlyIfExists(e.target.checked)} /> only_if_exists</label>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className={labelClass + ' mb-0'}>Sales channels of the prices ({chosen.length})</label>
+            <button onClick={loadChannels} disabled={loadingChannels || !!targetMissing} className="text-[10px] font-bold text-onestock-blue hover:underline disabled:opacity-50">{loadingChannels ? 'Loading…' : '↻ Reload from OneStock'}</button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {channelOptions.map(c => {
+              const on = chosen.includes(c.id);
+              const info = c as { id: string; name?: string; currency?: string };
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => toggleChannel(c.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold ${on ? 'bg-[#002D72] border-[#002D72] text-white' : 'bg-white border-gray-200 text-gray-500 hover:border-onestock-blue'}`}
+                >
+                  {c.id}{info.name && info.name !== c.id ? <span className={`font-normal ${on ? 'text-white/70' : 'text-gray-400'}`}> {info.name}</span> : null}{info.currency ? <span className={`font-normal ${on ? 'text-white/70' : 'text-gray-400'}`}> · {info.currency}</span> : null}
+                </button>
+              );
+            })}
+            {channelOptions.length === 0 && <span className="text-xs text-gray-400">No sales channel loaded.</span>}
+          </div>
+          {chosen.length === 0 && <p className="text-[11px] text-red-600 mt-1">Select at least one sales channel: the payload has no price.</p>}
+          {currencyMismatch.length > 0 && <p className="text-[11px] text-amber-700 mt-1">Currency of {currencyMismatch.map(c => `${c.id} (${c.currency})`).join(', ')} differs from the articles ({currencies.join(', ')}).</p>}
+          {channelsError && <p className="text-[11px] text-red-600 mt-1 break-words">{channelsError}</p>}
+          <p className="text-[10px] text-gray-400 mt-1">The same price is sent on each selected channel (sales_channels_features).</p>
         </div>
 
         <div>

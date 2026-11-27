@@ -174,6 +174,8 @@ export interface AppSettings {
   deliveryCountries: { code: string; name: string; currency?: string }[];
   // Sales channels last loaded with GET /sales_channels (Order Generator).
   salesChannelsCache?: { id: string; name?: string; description?: string; currency?: string }[];
+  // Sales channels receiving the article prices in the /items payload (Product Manager); default: salesChannel.
+  itemSalesChannels?: string[];
   // Countries of each sales channel (Order Generator); a channel without countries serves every country.
   channelCountries?: Record<string, string[]>;
   // "information" fields of the generated orders (header) and order lines: key and possible values.
