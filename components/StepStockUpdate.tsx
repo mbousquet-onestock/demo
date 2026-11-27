@@ -8,6 +8,8 @@ import { Product, AppSettings, SavedPayload } from '../types';
 import StockPointsPicker from './StockPointsPicker';
 import { mergeIds } from '../utils/endpointUtils';
 
+const ZERO_PERCENT_KEY = 'onestock_stock_zero_percent';
+
 interface StepStockUpdateProps {
   products: Product[];
   settings: AppSettings;
@@ -84,15 +86,25 @@ const StepStockUpdate: React.FC<StepStockUpdateProps> = ({ products, settings, o
     });
   };
 
+  // Share of zero quantities of "Randomize" (remembered in this browser).
+  const [zeroPercent, setZeroPercent] = useState<number>(() => {
+    try { const v = Number(localStorage.getItem(ZERO_PERCENT_KEY)); return Number.isFinite(v) && localStorage.getItem(ZERO_PERCENT_KEY) !== null ? v : 50; } catch { return 50; }
+  });
+  const changeZeroPercent = (v: number) => {
+    const n = Math.max(0, Math.min(100, Math.round(v) || 0));
+    setZeroPercent(n);
+    try { localStorage.setItem(ZERO_PERCENT_KEY, String(n)); } catch { /* ignore */ }
+  };
+
+  // Exactly zeroPercent % of the cells (article × stock point) at 0, the others from 1 to 25.
   const fillRandom = () => {
+    const cells = products.flatMap(p => endpoints.map(ep => [p.sku, ep] as const));
+    const zeros = new Set([...cells.keys()].sort(() => Math.random() - 0.5).slice(0, Math.round(cells.length * zeroPercent / 100)));
     setStockLevels(prev => {
       const updated = { ...prev };
-      products.forEach(p => {
-        updated[p.sku] = { ...(updated[p.sku] || {}) };
-        endpoints.forEach(ep => {
-          const isZero = Math.random() < 0.5;
-          updated[p.sku][ep] = isZero ? 0 : Math.floor(Math.random() * 25) + 1;
-        });
+      cells.forEach(([sku, ep], i) => {
+        updated[sku] = { ...(updated[sku] || {}) };
+        updated[sku][ep] = zeros.has(i) ? 0 : Math.floor(Math.random() * 25) + 1;
       });
       return updated;
     });
@@ -345,7 +357,13 @@ const StepStockUpdate: React.FC<StepStockUpdateProps> = ({ products, settings, o
 
           <button onClick={() => setIsStockPickerOpen(true)} className="px-3 py-2 text-xs font-bold text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition-all">Load saved stock payload</button>
 
-          <button onClick={fillRandom} className="px-3 py-2 text-xs font-bold text-onestock-blue border border-onestock-blue rounded-lg hover:bg-blue-50 transition-all">Randomize (50% zeroes)</button>
+          <div className="flex items-center rounded-lg border border-onestock-blue overflow-hidden">
+            <button onClick={fillRandom} className="px-3 py-2 text-xs font-bold text-onestock-blue hover:bg-blue-50 transition-all">Randomize</button>
+            <label className="flex items-center gap-1 pl-2 pr-2 py-1 border-l border-onestock-blue/30 text-[11px] text-gray-500" title="Share of the quantities set to 0">
+              <input type="number" min={0} max={100} step={5} value={zeroPercent} onChange={e => changeZeroPercent(Number(e.target.value))} className="w-12 px-1 py-1 text-xs font-bold text-right text-onestock-blue bg-gray-50 border border-gray-200 rounded outline-none" />
+              % zeroes
+            </label>
+          </div>
           
           <button 
             onClick={generatePayload}
