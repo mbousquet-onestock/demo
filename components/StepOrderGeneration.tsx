@@ -12,7 +12,7 @@ import { getAiStatus, AiStatus } from '../services/aiService';
 import { mergeIds } from '../utils/endpointUtils';
 import { orderBatchesStore } from '../services/appStores';
 import { savedPayloadsStore, listProjects, getLastProject, setLastProject } from '../services/payloadStore';
-import { useApiTarget, missingTargetFields, isProductionTarget } from '../services/onestockClient';
+import { useApiTarget, missingTargetFields, isProductionTarget, onestockRequest } from '../services/onestockClient';
 import { pushOrderPackages, parentKey, orderKey, OrderPushResult } from '../services/orderPushService';
 import StockPointsPicker from './StockPointsPicker';
 import OrderInformationEditor from './OrderInformationEditor';
@@ -101,7 +101,25 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
   const [newCountry, setNewCountry] = useState({ code: '', name: '', currency: 'EUR' });
   const [showAddCountry, setShowAddCountry] = useState(false);
 
-  const deliveryPoints = settings.orderDeliveryPoints || [];
+  // Collection points of the selected site (the former single list is used until the site has its own).
+  const pointsSite = settings.siteId || '';
+  const deliveryPoints = settings.orderDeliveryPointsBySite?.[pointsSite] ?? settings.orderDeliveryPoints ?? [];
+  // Existence of each point on the selected site (GET /endpoints/{id}).
+  const [pointCheck, setPointCheck] = useState<{ site: string; status: Record<string, 'ok' | 'missing' | 'error'> }>({ site: '', status: {} });
+  const checkPoints = async (ids: string[]): Promise<Record<string, 'ok' | 'missing' | 'error'>> => {
+    const known = pointCheck.site === pointsSite ? pointCheck.status : {};
+    const out: Record<string, 'ok' | 'missing' | 'error'> = { ...known };
+    for (const id of ids.filter(x => !out[x] || out[x] === 'error')) {
+      try {
+        const { envelope } = await onestockRequest({ method: 'GET', path: `/endpoints/${encodeURIComponent(id)}`, body: {}, version: settings.apiVersion === 'v4' ? 'v4' : 'v3' });
+        out[id] = envelope.ok ? 'ok' : envelope.status === 404 ? 'missing' : 'error';
+      } catch {
+        out[id] = 'error';
+      }
+    }
+    setPointCheck({ site: pointsSite, status: out });
+    return out;
+  };
   const [newPoint, setNewPoint] = useState('');
   const [isPickerOpen, setIsPickerOpen] = useState(false);
 
@@ -186,6 +204,10 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
 
   const missingPrices = useMemo(() => products.filter(p => !hasPrice(p)).length, [products]);
   const needsPoints = config.strategies.some(s => s !== 'sfs');
+  // The collection points are checked on the selected site when they are needed.
+  useEffect(() => {
+    if (needsPoints && !targetMissing && deliveryPoints.length) checkPoints(deliveryPoints);
+  }, [needsPoints, pointsSite, deliveryPoints.join('|')]);
 
   const fullConfig: OrderGenerationConfig = {
     ...config,
@@ -239,7 +261,7 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
     set({ countryCodes: config.countryCodes.filter(x => x !== code) });
   };
 
-  const setPoints = (ids: string[]) => onUpdateSettings({ orderDeliveryPoints: ids });
+  const setPoints = (ids: string[]) => onUpdateSettings({ orderDeliveryPointsBySite: { ...settings.orderDeliveryPointsBySite, [pointsSite]: ids } });
   const addPoint = () => {
     const id = newPoint.trim();
     if (!id || deliveryPoints.includes(id)) return;
@@ -254,7 +276,17 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
     setWarning(null);
     const useAi = aiAvailable;
     const warnings: string[] = [];
+    let points = deliveryPoints;
     try {
+      // Collection points that do not exist on the selected site are left out (POST /orders would fail).
+      if (needsPoints && !targetMissing && deliveryPoints.length) {
+        setProgress('Checking the collection points…');
+        const status = await checkPoints(deliveryPoints);
+        const missing = deliveryPoints.filter(id => status[id] === 'missing');
+        points = deliveryPoints.filter(id => status[id] !== 'missing');
+        if (points.length === 0) throw new Error(`None of the collection points exists on site ${pointsSite} (${missing.join(', ')}): load the stock points of this site.`);
+        if (missing.length) warnings.push(`Collection point(s) not found on ${pointsSite}, left out: ${missing.join(', ')}.`);
+      }
       setProgress('Generating customers…');
       const { customers, warnings: customerWarnings } = await generateOrderCustomers(
         config.orderCount, selectedCountries, useAi && aiCustomers, (d, t) => setProgress(`Generating customers ${d} / ${t}…`));
@@ -275,7 +307,7 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
       const free = idCheck;
       if (free.moved) warnings.push(`Ids ${ids.parentOrderId} / ${ids.startIndex} are already used by a saved batch: moved to ${free.ids.parentOrderId} / ${free.ids.startIndex}.`);
 
-      const result = generateOrderPackages({ ...fullConfig, ...free.ids }, products, customers, prices);
+      const result = generateOrderPackages({ ...fullConfig, ...free.ids, deliveryPoints: points }, products, customers, prices);
       const now = new Date().toISOString();
       setBatch({
         id: Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
@@ -647,14 +679,31 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
                   ? <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg p-2">Add at least one collection point — one is drawn per CKC / ROPIS sub-order.</p>
                   : (
                     <div className="flex flex-wrap gap-1.5">
-                      {deliveryPoints.map(ep => (
-                        <span key={ep} className="bg-blue-50 border border-blue-100 pl-2.5 pr-1.5 py-1 rounded-lg flex items-center gap-1.5">
-                          <span className="text-[11px] font-mono font-bold text-onestock-blue">{ep}</span>
-                          <button onClick={() => setPoints(deliveryPoints.filter(p => p !== ep))} className="text-blue-300 hover:text-red-500">✕</button>
-                        </span>
-                      ))}
+                      {deliveryPoints.map(ep => {
+                        const st = pointCheck.site === pointsSite ? pointCheck.status[ep] : undefined;
+                        return (
+                          <span key={ep} title={st === 'missing' ? `Not found on site ${pointsSite}` : st === 'ok' ? `Exists on ${pointsSite}` : undefined}
+                            className={`pl-2.5 pr-1.5 py-1 rounded-lg flex items-center gap-1.5 border ${st === 'missing' ? 'bg-red-50 border-red-200' : 'bg-blue-50 border-blue-100'}`}>
+                            <span className={`text-[11px] font-mono font-bold ${st === 'missing' ? 'text-red-600 line-through' : 'text-onestock-blue'}`}>{ep}</span>
+                            {st === 'ok' && <span className="text-[10px] text-green-600">✓</span>}
+                            <button onClick={() => setPoints(deliveryPoints.filter(p => p !== ep))} className="text-blue-300 hover:text-red-500">✕</button>
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
+                {deliveryPoints.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <span className="text-gray-400">Collection points of site <strong>{pointsSite || '—'}</strong></span>
+                    <button onClick={() => checkPoints(deliveryPoints)} disabled={!!targetMissing} className="font-bold text-onestock-blue hover:underline disabled:opacity-40">Check on the site</button>
+                    {pointCheck.site === pointsSite && deliveryPoints.some(id => pointCheck.status[id] === 'missing') && (
+                      <>
+                        <span className="text-red-600">{deliveryPoints.filter(id => pointCheck.status[id] === 'missing').length} not found on {pointsSite} (left out at generation)</span>
+                        <button onClick={() => setPoints(deliveryPoints.filter(id => pointCheck.status[id] !== 'missing'))} className="font-bold text-red-600 hover:underline">Remove them</button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </section>

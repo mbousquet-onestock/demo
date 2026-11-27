@@ -184,6 +184,8 @@ export interface AppSettings {
   orderInformationProjects?: Record<string, OrderInformation>;
   // Collection points used for CKC / ROPIS generated orders.
   orderDeliveryPoints?: string[];
+  // Collection points per site ID (a point of another site makes POST /orders fail with endpoint_not_found).
+  orderDeliveryPointsBySite?: Record<string, string[]>;
   // Next order ids of the Order Generator, shared by every browser (avoids re-using ids already sent to OneStock).
   orderIds?: { parentOrderId: string; orderIdPrefix: string; startIndex: number; reuseUsedIds?: boolean };
   rulesets: string[];
