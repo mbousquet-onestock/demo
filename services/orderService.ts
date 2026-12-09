@@ -390,7 +390,7 @@ export const generateOrderPackages = (
         return {
           item_id: p.sku,
           quantity,
-          pricing_details: { original_price: price, price, original_unit_price: unit, unit_price: unit },
+          pricing_details: { currency, original_price: price, price, original_unit_price: unit, unit_price: unit },
           information: drawInformation(config.information?.lines),
         };
       });
@@ -411,7 +411,8 @@ export const generateOrderPackages = (
           date: now,
           delivery: {
             destination: { address, ...(endpointId ? { endpoint_id: endpointId } : {}) },
-            carrier: { name: 'mock' },
+            // ROPIS: reserved in the store, no carrier (with one, a parcel is created at once).
+            ...(strategy === 'ropis' ? {} : { carrier: { name: 'mock' } }),
             type: 'standard',
           },
           delivery_promise: {
@@ -431,7 +432,7 @@ export const generateOrderPackages = (
           customer: { id: customerId, email, first_name: customer.first_name, last_name: customer.last_name, phone_number: customer.phone_number, title: customer.title },
           pricing_details: { currency, address, price: total },
           order_items: orderItems,
-          shipping_fees: [{ original_price: st.shipping, price: st.shipping }],
+          ...(strategy === 'ropis' ? {} : { shipping_fees: [{ original_price: st.shipping, price: st.shipping }] }),
           ...((config.information?.header || []).some(f => f.key.trim() && f.values.length) ? { information: drawInformation(config.information?.header) } : {}),
           ...(strategy === 'ckc' ? { sign_on_collect: true } : {}),
         },
