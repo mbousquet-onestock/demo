@@ -34,8 +34,6 @@ export interface OrderGenerationConfig {
   deliveryPoints: string[];
   // delivery_method of each strategy (from GET /delivery_configs); default STRATEGY_SETTINGS.
   deliveryMethods?: Partial<Record<OrderStrategy, string>>;
-  // Sales channel of each strategy's sub-orders (e.g. the in-store channel for ROPIS); default: the order's channel.
-  strategyChannels?: Partial<Record<OrderStrategy, string>>;
   // Delivery time in days (eta_end = now + days); default DEFAULT_DELIVERY_DAYS.
   deliveryDays?: number;
   // "information" of each order (header) and order line: one of the possible values drawn per key.
@@ -384,9 +382,6 @@ export const generateOrderPackages = (
       const selected = [...products].sort(() => 0.5 - Math.random()).slice(0, itemCount);
 
       let subtotal = 0;
-      // Sales channel of the strategy when one is set (its own currency when known).
-      const subChannel = config.strategyChannels?.[strategy]?.trim() || salesChannel;
-      const subCurrency = subChannel === salesChannel ? currency : config.channelCurrencies?.[subChannel] || currency;
       const orderItems = selected.map(p => {
         const quantity = randomInt(config.qtyMin, config.qtyMax);
         const unit = unitPrice(p);
@@ -395,7 +390,7 @@ export const generateOrderPackages = (
         return {
           item_id: p.sku,
           quantity,
-          pricing_details: { currency: subCurrency, original_price: price, price, original_unit_price: unit, unit_price: unit },
+          pricing_details: { currency, original_price: price, price, original_unit_price: unit, unit_price: unit },
           information: drawInformation(config.information?.lines),
         };
       });
@@ -412,7 +407,7 @@ export const generateOrderPackages = (
           id: orderId,
           parent_order_id: parentId,
           types: st.types,
-          sales_channel: subChannel,
+          sales_channel: salesChannel,
           date: now,
           delivery: {
             destination: { address, ...(endpointId ? { endpoint_id: endpointId } : {}) },
@@ -435,7 +430,7 @@ export const generateOrderPackages = (
             sent_delivery_option: { eta_end: etaEnd, eta_start: etaStart },
           },
           customer: { id: customerId, email, first_name: customer.first_name, last_name: customer.last_name, phone_number: customer.phone_number, title: customer.title },
-          pricing_details: { currency: subCurrency, address, price: total },
+          pricing_details: { currency, address, price: total },
           order_items: orderItems,
           ...(strategy === 'ropis' ? {} : { shipping_fees: [{ original_price: st.shipping, price: st.shipping }] }),
           ...((config.information?.header || []).some(f => f.key.trim() && f.values.length) ? { information: drawInformation(config.information?.header) } : {}),

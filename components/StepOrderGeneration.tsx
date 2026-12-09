@@ -651,14 +651,6 @@ const StepOrderGeneration: React.FC<StepOrderGenerationProps> = ({ products, set
                       </select>
                       {noChannel && <p className="text-[10px] text-amber-700 mt-1">Not configured for {config.salesChannel || 'the loaded sales channels'} (configs: {info!.salesChannels.join(', ')})</p>}
                       {methods.length > 0 && !info && <p className="text-[10px] text-amber-700 mt-1">Not returned by GET /delivery_configs</p>}
-                      <label className={labelTight + ' mt-2'}>sales_channel · {s.toUpperCase()}</label>
-                      <select value={config.strategyChannels?.[s] || ''} onChange={e => set({ strategyChannels: { ...config.strategyChannels, [s]: e.target.value } })} className={inputClass + ' font-mono'}>
-                        <option value="">Same as the order ({config.salesChannel || 'per country'})</option>
-                        {channels.map(c => <option key={c.id} value={c.id}>{c.id}{c.name || c.description ? ` — ${c.name || c.description}` : ''}</option>)}
-                      </select>
-                      {info && info.salesChannels.length > 0 && config.strategyChannels?.[s] && !info.salesChannels.includes(config.strategyChannels[s]!) && (
-                        <p className="text-[10px] text-amber-700 mt-1">{value} is not configured for {config.strategyChannels[s]} (configs: {info.salesChannels.join(', ')})</p>
-                      )}
                     </div>
                   );
                 })}
